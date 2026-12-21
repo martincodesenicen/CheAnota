@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CheAnota.Api/CheAnota.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CheAnota.Tests/CheAnota.Tests.csproj" />
+  </Folder>
+</Solution>
