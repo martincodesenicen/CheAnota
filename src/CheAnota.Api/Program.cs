@@ -13,6 +13,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
+using CheAnota.Api.Features.Inbox;
+using CheAnota.Api.Features.Tags;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -117,5 +119,7 @@ app.UseAuthorization();
 
 app.MapHealthEndpoints();
 app.MapAuthEndpoints();
+app.MapInboxEndpoints();
+app.MapTagEndpoints();
 
 app.Run();
