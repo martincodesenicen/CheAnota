@@ -16,6 +16,9 @@ using Scalar.AspNetCore;
 using CheAnota.Api.Features.Inbox;
 using CheAnota.Api.Features.Tags;
 using CheAnota.Api.Features.Rules;
+using CheAnota.Api.Integrations.Ai;
+using Google.GenAI;
+using Microsoft.Extensions.AI;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -48,6 +51,27 @@ builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasherService>();
 builder.Services.AddSingleton<ITokenProvider, JwtTokenProvider>();
+
+// Integración de IA (Google Gemini vía Microsoft.Extensions.AI)
+builder.Services.AddOptions<AiOptions>()
+    .BindConfiguration(AiOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+var aiOptions = builder.Configuration.GetSection(AiOptions.SectionName).Get<AiOptions>()
+    ?? new AiOptions();
+
+if (!string.IsNullOrWhiteSpace(aiOptions.ApiKey))
+{
+    builder.Services.AddChatClient(
+        new Client(apiKey: aiOptions.ApiKey).AsIChatClient(aiOptions.Model));
+}
+else
+{
+    builder.Services.AddSingleton<IChatClient, DisabledChatClient>();
+}
+
+builder.Services.AddScoped<IInboxClassifier, InboxClassifier>();
 
 // Configuración JWT con validación fail-fast al arrancar
 builder.Services.AddOptions<JwtOptions>()
