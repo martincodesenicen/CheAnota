@@ -19,6 +19,8 @@ using CheAnota.Api.Features.Rules;
 using CheAnota.Api.Integrations.Ai;
 using Google.GenAI;
 using Microsoft.Extensions.AI;
+using CheAnota.Api.Features.Reminders;
+using CheAnota.Api.Integrations.Notifications;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -72,6 +74,39 @@ else
 }
 
 builder.Services.AddScoped<IInboxClassifier, InboxClassifier>();
+
+// Notificaciones y recordatorios diarios
+builder.Services.AddOptions<NotificationOptions>()
+    .BindConfiguration(NotificationOptions.SectionName);
+
+var notificationOptions = builder.Configuration
+    .GetSection(NotificationOptions.SectionName)
+    .Get<NotificationOptions>() ?? new NotificationOptions();
+
+if (notificationOptions.Provider.Equals("Discord", StringComparison.OrdinalIgnoreCase)
+    && Uri.TryCreate(notificationOptions.DiscordWebhookUrl, UriKind.Absolute, out var discordUri)
+    && discordUri.Scheme == "https")
+{
+    builder.Services.AddHttpClient<INotificationSender, DiscordNotificationSender>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(10);
+    });
+}
+else if (notificationOptions.Provider.Equals("Telegram", StringComparison.OrdinalIgnoreCase)
+         && !string.IsNullOrWhiteSpace(notificationOptions.TelegramBotToken)
+         && !string.IsNullOrWhiteSpace(notificationOptions.TelegramChatId))
+{
+    builder.Services.AddHttpClient<INotificationSender, TelegramNotificationSender>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(10);
+    });
+}
+else
+{
+    builder.Services.AddSingleton<INotificationSender, DisabledNotificationSender>();
+}
+
+builder.Services.AddScoped<ReminderRunner>();
 
 // Configuración JWT con validación fail-fast al arrancar
 builder.Services.AddOptions<JwtOptions>()
@@ -147,5 +182,6 @@ app.MapAuthEndpoints();
 app.MapInboxEndpoints();
 app.MapTagEndpoints();
 app.MapRuleEndpoints();
+app.MapReminderEndpoints();
 
 app.Run();
