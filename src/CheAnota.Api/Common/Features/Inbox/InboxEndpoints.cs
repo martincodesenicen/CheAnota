@@ -9,6 +9,7 @@ using CheAnota.Api.Domain.Enums;
 using CheAnota.Api.Features.Tags;
 using Microsoft.EntityFrameworkCore;
 using CheAnota.Api.Features.Rules;
+using CheAnota.Api.Integrations.Ai;
 
 namespace CheAnota.Api.Features.Inbox;
 
@@ -79,6 +80,11 @@ public static class InboxEndpoints
             .WithName("DeleteInboxItem")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status404NotFound);
+			
+		group.MapPost("/{id:guid}/reclassify", ReclassifyItemAsync)
+			.WithName("ReclassifyInboxItem")
+			.Produces<InboxItemResponse>(StatusCodes.Status200OK)
+			.ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;
     }
@@ -87,31 +93,39 @@ public static class InboxEndpoints
 		CreateInboxItemRequest request,
 		ClaimsPrincipal principal,
 		AppDbContext db,
+		IInboxClassifier classifier,
 		TimeProvider timeProvider,
 		ILoggerFactory loggerFactory,
 		CancellationToken ct)
 	{
 		var userId = principal.GetRequiredUserId();
+
+		var timeZoneId = await db.Users
+			.AsNoTracking()
+			.Where(u => u.Id == userId)
+			.Select(u => u.TimeZoneId)
+			.FirstOrDefaultAsync(ct);
+
+		if (timeZoneId is null)
+		{
+			return Results.Problem(title: "Usuario no encontrado.", statusCode: StatusCodes.Status404NotFound);
+		}
+
 		var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
-
-		var rawText = string.IsNullOrWhiteSpace(request.RawContent)
-			? null
-			: request.RawContent.Trim();
-
-		var explicitUrl = string.IsNullOrWhiteSpace(request.Url)
-			? null
-			: request.Url.Trim();
-
+		var rawText = string.IsNullOrWhiteSpace(request.RawContent) ? null : request.RawContent.Trim();
+		var explicitUrl = string.IsNullOrWhiteSpace(request.Url) ? null : request.Url.Trim();
 		var effectiveUrl = explicitUrl ?? (rawText is not null ? InboxHelpers.ExtractFirstHttpUrl(rawText) : null);
 		var effectiveRawContent = rawText ?? effectiveUrl!;
+		var initialTitle = InboxHelpers.BuildInitialTitle(effectiveRawContent, effectiveUrl);
 
+		// 1) Persistimos primero la captura (con reglas deterministas) para no perderla jamás.
 		var item = new InboxItem
 		{
 			Id = Guid.NewGuid(),
 			UserId = userId,
 			RawContent = effectiveRawContent,
 			Url = effectiveUrl,
-			Title = InboxHelpers.BuildInitialTitle(effectiveRawContent, effectiveUrl),
+			Title = initialTitle,
 			Type = effectiveUrl is not null ? ItemType.Link : ItemType.Note,
 			Status = ItemStatus.Pending,
 			ClassificationStatus = ClassificationStatus.Pending,
@@ -138,8 +152,8 @@ public static class InboxEndpoints
 
 		if (ruleResult.Tags.Count > 0)
 		{
-			var tags = await TagHelpers.ResolveTagsAsync(db, userId, ruleResult.Tags, ct);
-			foreach (var tag in tags)
+			var initialTags = await TagHelpers.ResolveTagsAsync(db, userId, ruleResult.Tags, ct);
+			foreach (var tag in initialTags)
 			{
 				item.Tags.Add(tag);
 			}
@@ -148,17 +162,83 @@ public static class InboxEndpoints
 		db.InboxItems.Add(item);
 		await db.SaveChangesAsync(ct);
 
-		if (ruleResult.HasMatches)
-		{
-			var logger = loggerFactory.CreateLogger("Inbox");
-			logger.LogInformation(
-				"Applied {RuleCount} rule(s) to inbox item {ItemId} for user {UserId}",
-				ruleResult.MatchedRuleIds.Count,
-				item.Id,
-				userId);
-		}
+		// 2) Enriquecemos con IA y fusionamos respetando la prioridad de las reglas.
+		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, timeProvider, loggerFactory, ct);
 
 		return Results.Created($"/api/inbox/{item.Id}", item.ToResponse());
+	}
+
+	private static async Task<IResult> ReclassifyItemAsync(
+		Guid id,
+		ClaimsPrincipal principal,
+		AppDbContext db,
+		IInboxClassifier classifier,
+		TimeProvider timeProvider,
+		ILoggerFactory loggerFactory,
+		CancellationToken ct)
+	{
+		var userId = principal.GetRequiredUserId();
+
+		var item = await db.InboxItems
+			.Include(x => x.Tags)
+			.FirstOrDefaultAsync(x => x.Id == id && x.UserId == userId, ct);
+
+		if (item is null)
+		{
+			return Results.Problem(title: "Ítem no encontrado.", statusCode: StatusCodes.Status404NotFound);
+		}
+
+		var timeZoneId = await db.Users
+			.AsNoTracking()
+			.Where(u => u.Id == userId)
+			.Select(u => u.TimeZoneId)
+			.FirstOrDefaultAsync(ct) ?? "UTC";
+
+		var enabledRules = await db.Rules
+			.AsNoTracking()
+			.Where(r => r.UserId == userId && r.IsEnabled)
+			.ToListAsync(ct);
+
+		var ruleResult = RulesEngine.Evaluate(enabledRules, item.RawContent, item.Url);
+		var initialTitle = InboxHelpers.BuildInitialTitle(item.RawContent, item.Url);
+
+		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, timeProvider, loggerFactory, ct);
+
+		return Results.Ok(item.ToResponse());
+	}
+
+	private static async Task ClassifyAndPersistAsync(
+		InboxItem item,
+		RuleEvaluationResult ruleResult,
+		string initialTitle,
+		string timeZoneId,
+		AppDbContext db,
+		IInboxClassifier classifier,
+		TimeProvider timeProvider,
+		ILoggerFactory loggerFactory,
+		CancellationToken ct)
+	{
+		var aiResult = await classifier.ClassifyAsync(item.RawContent, item.Url, timeZoneId, ct);
+
+		var mergedTagNames = InboxClassificationMerger.Apply(item, ruleResult, aiResult, initialTitle);
+		var resolvedTags = await TagHelpers.ResolveTagsAsync(db, item.UserId, mergedTagNames, ct);
+
+		item.Tags.Clear();
+		foreach (var tag in resolvedTags)
+		{
+			item.Tags.Add(tag);
+		}
+
+		item.UpdatedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
+		await db.SaveChangesAsync(ct);
+
+		var logger = loggerFactory.CreateLogger("Inbox");
+		logger.LogInformation(
+			"Processed inbox item {ItemId} for user {UserId}: rules={RuleCount}, status={ClassificationStatus}",
+			item.Id,
+			item.UserId,
+			ruleResult.MatchedRuleIds.Count,
+			item.ClassificationStatus);
 	}
 
     private static async Task<IResult> ListItemsAsync(
