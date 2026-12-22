@@ -8,6 +8,7 @@ using CheAnota.Api.Domain.Entities;
 using CheAnota.Api.Domain.Enums;
 using CheAnota.Api.Features.Tags;
 using Microsoft.EntityFrameworkCore;
+using CheAnota.Api.Features.Rules;
 
 namespace CheAnota.Api.Features.Inbox;
 
@@ -82,46 +83,83 @@ public static class InboxEndpoints
         return app;
     }
 
-    private static async Task<IResult> CaptureItemAsync(
-        CreateInboxItemRequest request,
-        ClaimsPrincipal principal,
-        AppDbContext db,
-        TimeProvider timeProvider,
-        CancellationToken ct)
-    {
-        var userId = principal.GetRequiredUserId();
-        var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
+	private static async Task<IResult> CaptureItemAsync(
+		CreateInboxItemRequest request,
+		ClaimsPrincipal principal,
+		AppDbContext db,
+		TimeProvider timeProvider,
+		ILoggerFactory loggerFactory,
+		CancellationToken ct)
+	{
+		var userId = principal.GetRequiredUserId();
+		var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
 
-        var rawText = string.IsNullOrWhiteSpace(request.RawContent)
-            ? null
-            : request.RawContent.Trim();
+		var rawText = string.IsNullOrWhiteSpace(request.RawContent)
+			? null
+			: request.RawContent.Trim();
 
-        var explicitUrl = string.IsNullOrWhiteSpace(request.Url)
-            ? null
-            : request.Url.Trim();
+		var explicitUrl = string.IsNullOrWhiteSpace(request.Url)
+			? null
+			: request.Url.Trim();
 
-        var effectiveUrl = explicitUrl ?? (rawText is not null ? InboxHelpers.ExtractFirstHttpUrl(rawText) : null);
-        var effectiveRawContent = rawText ?? effectiveUrl!;
+		var effectiveUrl = explicitUrl ?? (rawText is not null ? InboxHelpers.ExtractFirstHttpUrl(rawText) : null);
+		var effectiveRawContent = rawText ?? effectiveUrl!;
 
-        var item = new InboxItem
-        {
-            Id = Guid.NewGuid(),
-            UserId = userId,
-            RawContent = effectiveRawContent,
-            Url = effectiveUrl,
-            Title = InboxHelpers.BuildInitialTitle(effectiveRawContent, effectiveUrl),
-            Type = effectiveUrl is not null ? ItemType.Link : ItemType.Note,
-            Status = ItemStatus.Pending,
-            ClassificationStatus = ClassificationStatus.Pending,
-            CreatedAtUtc = nowUtc,
-            UpdatedAtUtc = nowUtc
-        };
+		var item = new InboxItem
+		{
+			Id = Guid.NewGuid(),
+			UserId = userId,
+			RawContent = effectiveRawContent,
+			Url = effectiveUrl,
+			Title = InboxHelpers.BuildInitialTitle(effectiveRawContent, effectiveUrl),
+			Type = effectiveUrl is not null ? ItemType.Link : ItemType.Note,
+			Status = ItemStatus.Pending,
+			ClassificationStatus = ClassificationStatus.Pending,
+			CreatedAtUtc = nowUtc,
+			UpdatedAtUtc = nowUtc
+		};
 
-        db.InboxItems.Add(item);
-        await db.SaveChangesAsync(ct);
+		var enabledRules = await db.Rules
+			.AsNoTracking()
+			.Where(r => r.UserId == userId && r.IsEnabled)
+			.ToListAsync(ct);
 
-        return Results.Created($"/api/inbox/{item.Id}", item.ToResponse());
-    }
+		var ruleResult = RulesEngine.Evaluate(enabledRules, effectiveRawContent, effectiveUrl);
+
+		if (ruleResult.OverrideType.HasValue)
+		{
+			item.Type = ruleResult.OverrideType.Value;
+		}
+
+		if (ruleResult.AssignListName is not null)
+		{
+			item.ListName = ruleResult.AssignListName;
+		}
+
+		if (ruleResult.Tags.Count > 0)
+		{
+			var tags = await TagHelpers.ResolveTagsAsync(db, userId, ruleResult.Tags, ct);
+			foreach (var tag in tags)
+			{
+				item.Tags.Add(tag);
+			}
+		}
+
+		db.InboxItems.Add(item);
+		await db.SaveChangesAsync(ct);
+
+		if (ruleResult.HasMatches)
+		{
+			var logger = loggerFactory.CreateLogger("Inbox");
+			logger.LogInformation(
+				"Applied {RuleCount} rule(s) to inbox item {ItemId} for user {UserId}",
+				ruleResult.MatchedRuleIds.Count,
+				item.Id,
+				userId);
+		}
+
+		return Results.Created($"/api/inbox/{item.Id}", item.ToResponse());
+	}
 
     private static async Task<IResult> ListItemsAsync(
         [AsParameters] ListInboxItemsQuery query,
