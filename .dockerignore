@@ -1,0 +1,17 @@
+**/.git
+**/.github
+**/.vs
+**/.vscode
+**/.idea
+**/.vercel
+**/bin
+**/obj
+**/*.user
+**/secrets.json
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/*.env
+.env*
+tests/
+README.md
+AI_CONTEXT.md
