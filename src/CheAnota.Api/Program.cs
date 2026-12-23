@@ -21,6 +21,7 @@ using Google.GenAI;
 using Microsoft.Extensions.AI;
 using CheAnota.Api.Features.Reminders;
 using CheAnota.Api.Integrations.Notifications;
+using CheAnota.Api.Integrations.Links;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -107,6 +108,19 @@ else
 }
 
 builder.Services.AddScoped<ReminderRunner>();
+
+// Fetch opcional de metadatos de URLs con protección anti-SSRF
+builder.Services.AddOptions<LinkMetadataOptions>()
+    .BindConfiguration(LinkMetadataOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddHttpClient<ILinkMetadataFetcher, SafeLinkMetadataFetcher>(client =>
+{
+    // El timeout total (incluyendo DNS, redirects y lectura del body) lo maneja el CTS interno.
+    client.Timeout = Timeout.InfiniteTimeSpan;
+})
+.ConfigurePrimaryHttpMessageHandler(() => SafeLinkMetadataFetcher.CreateSafeHandler());
 
 // Configuración JWT con validación fail-fast al arrancar
 builder.Services.AddOptions<JwtOptions>()

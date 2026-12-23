@@ -10,6 +10,7 @@ using CheAnota.Api.Features.Tags;
 using Microsoft.EntityFrameworkCore;
 using CheAnota.Api.Features.Rules;
 using CheAnota.Api.Integrations.Ai;
+using CheAnota.Api.Integrations.Links;
 
 namespace CheAnota.Api.Features.Inbox;
 
@@ -94,6 +95,7 @@ public static class InboxEndpoints
 		ClaimsPrincipal principal,
 		AppDbContext db,
 		IInboxClassifier classifier,
+		ILinkMetadataFetcher linkMetadataFetcher,
 		TimeProvider timeProvider,
 		ILoggerFactory loggerFactory,
 		CancellationToken ct)
@@ -163,7 +165,7 @@ public static class InboxEndpoints
 		await db.SaveChangesAsync(ct);
 
 		// 2) Enriquecemos con IA y fusionamos respetando la prioridad de las reglas.
-		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, timeProvider, loggerFactory, ct);
+		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, linkMetadataFetcher, timeProvider, loggerFactory, ct);
 
 		return Results.Created($"/api/inbox/{item.Id}", item.ToResponse());
 	}
@@ -173,6 +175,7 @@ public static class InboxEndpoints
 		ClaimsPrincipal principal,
 		AppDbContext db,
 		IInboxClassifier classifier,
+		ILinkMetadataFetcher linkMetadataFetcher,
 		TimeProvider timeProvider,
 		ILoggerFactory loggerFactory,
 		CancellationToken ct)
@@ -202,7 +205,7 @@ public static class InboxEndpoints
 		var ruleResult = RulesEngine.Evaluate(enabledRules, item.RawContent, item.Url);
 		var initialTitle = InboxHelpers.BuildInitialTitle(item.RawContent, item.Url);
 
-		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, timeProvider, loggerFactory, ct);
+		await ClassifyAndPersistAsync(item, ruleResult, initialTitle, timeZoneId, db, classifier, linkMetadataFetcher, timeProvider, loggerFactory, ct);
 
 		return Results.Ok(item.ToResponse());
 	}
@@ -214,13 +217,32 @@ public static class InboxEndpoints
 		string timeZoneId,
 		AppDbContext db,
 		IInboxClassifier classifier,
+		ILinkMetadataFetcher linkMetadataFetcher,
 		TimeProvider timeProvider,
 		ILoggerFactory loggerFactory,
 		CancellationToken ct)
 	{
-		var aiResult = await classifier.ClassifyAsync(item.RawContent, item.Url, timeZoneId, ct);
+		LinkMetadata? linkMetadata = null;
+		if (!string.IsNullOrWhiteSpace(item.Url))
+		{
+			linkMetadata = await linkMetadataFetcher.FetchAsync(item.Url, ct);
+		}
 
-		var mergedTagNames = InboxClassificationMerger.Apply(item, ruleResult, aiResult, initialTitle);
+		// Si el usuario pegó solo la URL, el título real de la página mejora mucho el fallback.
+		var effectiveInitialTitle = !string.IsNullOrWhiteSpace(linkMetadata?.Title)
+									&& string.Equals(item.RawContent, item.Url, StringComparison.Ordinal)
+			? linkMetadata.Title
+			: initialTitle;
+
+		var aiResult = await classifier.ClassifyAsync(item.RawContent, item.Url, timeZoneId, ct, linkMetadata);
+
+		var mergedTagNames = InboxClassificationMerger.Apply(
+			item,
+			ruleResult,
+			aiResult,
+			effectiveInitialTitle,
+			linkMetadata?.Description);
+
 		var resolvedTags = await TagHelpers.ResolveTagsAsync(db, item.UserId, mergedTagNames, ct);
 
 		item.Tags.Clear();
@@ -234,10 +256,11 @@ public static class InboxEndpoints
 
 		var logger = loggerFactory.CreateLogger("Inbox");
 		logger.LogInformation(
-			"Processed inbox item {ItemId} for user {UserId}: rules={RuleCount}, status={ClassificationStatus}",
+			"Processed inbox item {ItemId} for user {UserId}: rules={RuleCount}, hasLinkMetadata={HasLinkMetadata}, status={ClassificationStatus}",
 			item.Id,
 			item.UserId,
 			ruleResult.MatchedRuleIds.Count,
+			linkMetadata is not null,
 			item.ClassificationStatus);
 	}
 
