@@ -48,45 +48,46 @@ public static class InboxClassificationMerger
     /// Aplica el resultado de reglas deterministas y, sobre esa base, el enriquecimiento de la IA.
     /// Prioridad: RulesEngine manda sobre Type y ListName; las tags se unen sin duplicados.
     /// </summary>
-    public static IReadOnlyList<string> Apply(
-        InboxItem item,
-        RuleEvaluationResult ruleResult,
-        AiClassificationResult aiResult,
-        string initialTitle)
-    {
-        var defaultType = item.Url is not null ? ItemType.Link : ItemType.Note;
+	public static IReadOnlyList<string> Apply(
+		InboxItem item,
+		RuleEvaluationResult ruleResult,
+		AiClassificationResult aiResult,
+		string initialTitle,
+		string? fallbackSummary = null)
+	{
+		var defaultType = item.Url is not null ? ItemType.Link : ItemType.Note;
 
-        item.Type = ruleResult.OverrideType
-            ?? aiResult.SuggestedType
-            ?? defaultType;
+		item.Type = ruleResult.OverrideType
+			?? aiResult.SuggestedType
+			?? defaultType;
 
-        item.ListName = ruleResult.AssignListName;
+		item.ListName = ruleResult.AssignListName;
 
-        if (aiResult.Succeeded)
-        {
-            item.Title = !string.IsNullOrWhiteSpace(aiResult.Title)
-                ? aiResult.Title
-                : initialTitle;
-            item.Summary = aiResult.Summary;
-            item.DueDateUtc = aiResult.DueDateUtc;
-            item.ClassificationStatus = ClassificationStatus.Classified;
-        }
-        else
-        {
-            item.Title = initialTitle;
-            item.Summary = null;
-            item.DueDateUtc = null;
-            item.ClassificationStatus = ClassificationStatus.Fallback;
-        }
+		if (aiResult.Succeeded)
+		{
+			item.Title = !string.IsNullOrWhiteSpace(aiResult.Title)
+				? aiResult.Title
+				: initialTitle;
+			item.Summary = aiResult.Summary ?? fallbackSummary;
+			item.DueDateUtc = aiResult.DueDateUtc;
+			item.ClassificationStatus = ClassificationStatus.Classified;
+		}
+		else
+		{
+			item.Title = initialTitle;
+			item.Summary = fallbackSummary;
+			item.DueDateUtc = null;
+			item.ClassificationStatus = ClassificationStatus.Fallback;
+		}
 
-        return ruleResult.Tags
-            .Concat(aiResult.Tags)
-            .Select(TagHelpers.NormalizeName)
-            .Where(t => t.Length is >= 1 and <= 64)
-            .Distinct(StringComparer.Ordinal)
-            .Take(MaxTagsPerItem)
-            .ToList();
-    }
+		return ruleResult.Tags
+			.Concat(aiResult.Tags)
+			.Select(TagHelpers.NormalizeName)
+			.Where(t => t.Length is >= 1 and <= 64)
+			.Distinct(StringComparer.Ordinal)
+			.Take(MaxTagsPerItem)
+			.ToList();
+	}
 
     public static ItemType? ParseItemType(string? value)
     {
