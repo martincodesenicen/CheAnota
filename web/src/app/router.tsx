@@ -1,6 +1,8 @@
 import { createBrowserRouter, Navigate } from 'react-router';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { RegisterPage } from '@/features/auth/RegisterPage';
+import { InboxDetailPage } from '@/features/inbox/InboxDetailPage';
+import { InboxPage } from '@/features/inbox/InboxPage';
 import { TodayPage } from '@/features/today/TodayPage';
 import { AppShell } from './AppShell';
 import { GuestRoute, ProtectedRoute } from './RouteGuards';
@@ -33,11 +35,8 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="/today" replace /> },
           { path: 'today', element: <TodayPage /> },
-          { path: 'inbox', element: <StagePlaceholder title="Inbox" stage="Etapa 3" /> },
-          {
-            path: 'inbox/:id',
-            element: <StagePlaceholder title="Detalle de ítem" stage="Etapa 3" />,
-          },
+          { path: 'inbox', element: <InboxPage /> },
+          { path: 'inbox/:id', element: <InboxDetailPage /> },
           {
             path: 'rules',
             element: <StagePlaceholder title="Reglas automáticas" stage="Etapa 4" />,
