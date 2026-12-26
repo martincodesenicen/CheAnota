@@ -9,3 +9,9 @@ export const tagsQueryKeys = {
 export function getTags(signal?: AbortSignal): Promise<TagItem[]> {
   return apiRequest<TagItem[]>('/api/tags', { signal });
 }
+
+export function deleteTag(id: string): Promise<void> {
+  return apiRequest<void>(`/api/tags/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
