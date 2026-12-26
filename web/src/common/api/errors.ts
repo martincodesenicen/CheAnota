@@ -42,6 +42,16 @@ export function getFieldError(
   return undefined;
 }
 
+export function getRootError(errors: Record<string, string[]> | undefined): string | undefined {
+  if (!errors) return undefined;
+  for (const [key, messages] of Object.entries(errors)) {
+    if ((key === '' || key === '$') && messages.length > 0) {
+      return messages[0];
+    }
+  }
+  return undefined;
+}
+
 export function defaultStatusTitle(status: number): string {
   switch (status) {
     case 400:
