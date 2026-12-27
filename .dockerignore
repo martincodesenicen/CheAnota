@@ -15,3 +15,7 @@
 tests/
 README.md
 AI_CONTEXT.md
+web/node_modules
+web/dist
+web/.env
+web/.env.*
