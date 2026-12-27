@@ -3,6 +3,12 @@ using CheAnota.Api.Domain.Enums;
 
 namespace CheAnota.Api.Integrations.Notifications;
 
+public static class NotificationChannels
+{
+    public const string Discord = "discord";
+    public const string Telegram = "telegram";
+}
+
 public sealed class NotificationOptions
 {
     public const string SectionName = "Notifications";
@@ -10,7 +16,25 @@ public sealed class NotificationOptions
     public string Provider { get; init; } = "Discord";
     public string DiscordWebhookUrl { get; init; } = string.Empty;
     public string TelegramBotToken { get; init; } = string.Empty;
-    public string TelegramChatId { get; init; } = string.Empty;
+    public string TelegramBotUsername { get; init; } = string.Empty;
+    public string TelegramWebhookSecret { get; init; } = string.Empty;
+}
+
+public enum TelegramSendStatus
+{
+    Ok,
+    NotConfigured,
+    Blocked,
+    RateLimited,
+    PermanentError,
+    TransientError
+}
+
+public sealed record TelegramSendResult(
+    TelegramSendStatus Status,
+    string? ErrorDetail = null)
+{
+    public bool IsSuccess => Status == TelegramSendStatus.Ok;
 }
 
 public sealed record ReminderItemSummary(
@@ -37,6 +61,17 @@ public interface INotificationSender
     string ChannelName { get; }
     bool IsConfigured { get; }
     Task<NotificationSendResult> SendAsync(ReminderNotification notification, CancellationToken cancellationToken);
+}
+
+public interface ITelegramBotSender
+{
+    bool CanSend { get; }
+    bool IsLinkingConfigured { get; }
+    string? BotUsername { get; }
+    Task<TelegramSendResult> SendMessageAsync(
+        string chatId,
+        string text,
+        CancellationToken cancellationToken);
 }
 
 public static class ReminderMessageFormatter

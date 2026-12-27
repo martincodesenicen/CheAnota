@@ -22,6 +22,7 @@ using Microsoft.Extensions.AI;
 using CheAnota.Api.Features.Reminders;
 using CheAnota.Api.Integrations.Notifications;
 using CheAnota.Api.Integrations.Links;
+using CheAnota.Api.Features.Notifications;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -77,6 +78,7 @@ else
 builder.Services.AddScoped<IInboxClassifier, InboxClassifier>();
 
 // Notificaciones y recordatorios diarios
+// Notificaciones y recordatorios diarios
 builder.Services.AddOptions<NotificationOptions>()
     .BindConfiguration(NotificationOptions.SectionName);
 
@@ -84,20 +86,16 @@ var notificationOptions = builder.Configuration
     .GetSection(NotificationOptions.SectionName)
     .Get<NotificationOptions>() ?? new NotificationOptions();
 
+builder.Services.AddHttpClient<ITelegramBotSender, TelegramBotSender>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+
 if (notificationOptions.Provider.Equals("Discord", StringComparison.OrdinalIgnoreCase)
     && Uri.TryCreate(notificationOptions.DiscordWebhookUrl, UriKind.Absolute, out var discordUri)
     && discordUri.Scheme == "https")
 {
     builder.Services.AddHttpClient<INotificationSender, DiscordNotificationSender>(client =>
-    {
-        client.Timeout = TimeSpan.FromSeconds(10);
-    });
-}
-else if (notificationOptions.Provider.Equals("Telegram", StringComparison.OrdinalIgnoreCase)
-         && !string.IsNullOrWhiteSpace(notificationOptions.TelegramBotToken)
-         && !string.IsNullOrWhiteSpace(notificationOptions.TelegramChatId))
-{
-    builder.Services.AddHttpClient<INotificationSender, TelegramNotificationSender>(client =>
     {
         client.Timeout = TimeSpan.FromSeconds(10);
     });
@@ -214,6 +212,7 @@ app.MapInboxEndpoints();
 app.MapTagEndpoints();
 app.MapRuleEndpoints();
 app.MapReminderEndpoints();
+app.MapTelegramNotificationEndpoints();
 
 app.MapFallback(async context =>
 {
