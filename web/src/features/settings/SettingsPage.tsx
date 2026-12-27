@@ -8,6 +8,7 @@ import { Button, Skeleton, useToast } from '@/common/components';
 import { cn } from '@/common/lib/cn';
 import { detectBrowserTimeZone, formatDateInTimeZone } from '@/common/lib/format';
 import type { InboxViewMode } from '@/features/inbox/components/InboxFiltersBar';
+import { TelegramSection } from './TelegramSection';
 
 const INBOX_VIEW_MODE_KEY = 'cheanota.inbox.viewMode';
 
@@ -121,6 +122,8 @@ export function SettingsPage() {
           </p>
         )}
       </section>
+
+      <TelegramSection />
 
       <section
         aria-labelledby="preferences-section-heading"

@@ -10,6 +10,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Tag> Tags => Set<Tag>();
     public DbSet<Rule> Rules => Set<Rule>();
     public DbSet<ReminderLog> ReminderLogs => Set<ReminderLog>();
+	
+	public DbSet<UserNotificationChannel> UserNotificationChannels => Set<UserNotificationChannel>();
+    public DbSet<TelegramLinkToken> TelegramLinkTokens => Set<TelegramLinkToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -4,6 +4,7 @@ using CheAnota.Api.Domain.Enums;
 using CheAnota.Api.Features.Inbox;
 using CheAnota.Api.Integrations.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace CheAnota.Api.Features.Reminders;
@@ -14,10 +15,13 @@ public sealed record ReminderRunResponse(
     int UsersNotified,
     int ItemsNotified,
     int SkippedAlreadySent,
+    int SkippedNoChannel,
     int FailedUsers);
 
 public sealed class ReminderRunner(
     AppDbContext db,
+    IOptions<NotificationOptions> notificationOptions,
+    ITelegramBotSender telegramBotSender,
     INotificationSender notificationSender,
     TimeProvider timeProvider,
     ILogger<ReminderRunner> logger)
@@ -34,21 +38,43 @@ public sealed class ReminderRunner(
 
     public async Task<ReminderRunResponse> RunAsync(CancellationToken cancellationToken)
     {
-        if (!notificationSender.IsConfigured)
+        var isTelegramMode = notificationOptions.Value.Provider.Equals(
+            NotificationChannels.Telegram,
+            StringComparison.OrdinalIgnoreCase);
+
+        var channelName = isTelegramMode
+            ? NotificationChannels.Telegram
+            : notificationSender.ChannelName;
+
+        var isConfigured = isTelegramMode
+            ? telegramBotSender.CanSend
+            : notificationSender.IsConfigured;
+
+        if (!isConfigured)
         {
-            logger.LogWarning("Daily reminders skipped because notification sender is not configured");
+            logger.LogWarning("Daily reminders skipped because {Channel} sender is not configured", channelName);
             return new ReminderRunResponse(
-                notificationSender.ChannelName,
+                channelName,
                 Configured: false,
                 UsersNotified: 0,
                 ItemsNotified: 0,
                 SkippedAlreadySent: 0,
+                SkippedNoChannel: 0,
                 FailedUsers: 0);
         }
 
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         // Cota superior de +2 días: cubre cualquier zona horaria del planeta (hasta UTC+14).
         var upperBoundUtc = nowUtc.AddDays(2);
+
+        Dictionary<Guid, string> telegramChatIdsByUser = [];
+        if (isTelegramMode)
+        {
+            telegramChatIdsByUser = await db.UserNotificationChannels
+                .AsNoTracking()
+                .Where(c => c.Channel == NotificationChannels.Telegram && c.IsEnabled)
+                .ToDictionaryAsync(c => c.UserId, c => c.ExternalChatId, cancellationToken);
+        }
 
         var candidates = await db.InboxItems
             .AsNoTracking()
@@ -69,10 +95,18 @@ public sealed class ReminderRunner(
         var usersNotified = 0;
         var itemsNotified = 0;
         var skippedAlreadySent = 0;
+        var skippedNoChannel = 0;
         var failedUsers = 0;
 
         foreach (var userGroup in candidates.GroupBy(c => c.UserId))
         {
+            string? targetTelegramChatId = null;
+            if (isTelegramMode && !telegramChatIdsByUser.TryGetValue(userGroup.Key, out targetTelegramChatId))
+            {
+                skippedNoChannel++;
+                continue;
+            }
+
             var first = userGroup.First();
             var userTimeZone = InboxHelpers.ResolveUserTimeZone(first.TimeZoneId);
             var localNow = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, userTimeZone);
@@ -119,7 +153,7 @@ public sealed class ReminderRunner(
                 UserId = userGroup.Key,
                 InboxItemId = c.Id,
                 ReminderDate = localDate,
-                Channel = notificationSender.ChannelName,
+                Channel = channelName,
                 SentAtUtc = nowUtc
             }).ToList();
 
@@ -160,24 +194,62 @@ public sealed class ReminderRunner(
                 overdue,
                 dueToday);
 
-            NotificationSendResult sendResult;
+            var succeeded = false;
+            var disableChannel = false;
+
             try
             {
-                sendResult = await notificationSender.SendAsync(notification, cancellationToken);
+                if (isTelegramMode)
+                {
+                    var text = ReminderMessageFormatter.Format(notification, ReminderMessageFormatter.TelegramMaxLength);
+                    var telegramResult = await telegramBotSender.SendMessageAsync(
+                        targetTelegramChatId!,
+                        text,
+                        cancellationToken);
+
+                    succeeded = telegramResult.IsSuccess;
+                    disableChannel = telegramResult.Status is TelegramSendStatus.Blocked
+                        or TelegramSendStatus.PermanentError;
+                }
+                else
+                {
+                    var sendResult = await notificationSender.SendAsync(notification, cancellationToken);
+                    succeeded = sendResult.Succeeded;
+                }
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Unexpected error sending reminders for user {UserId}", userGroup.Key);
-                sendResult = new NotificationSendResult(false, ex.GetType().Name);
+                succeeded = false;
             }
 
             // 3) Si falló el envío, liberamos los ReminderLogs para que un reintento pueda enviarlos.
-            if (!sendResult.Succeeded)
+            if (!succeeded)
             {
                 db.ReminderLogs.RemoveRange(claimedLogs);
                 await db.SaveChangesAsync(CancellationToken.None);
+
+                if (disableChannel)
+                {
+                    await db.UserNotificationChannels
+                        .Where(c => c.UserId == userGroup.Key && c.Channel == NotificationChannels.Telegram)
+                        .ExecuteUpdateAsync(
+                            s => s
+                                .SetProperty(c => c.IsEnabled, false)
+                                .SetProperty(c => c.UpdatedAtUtc, nowUtc),
+                            CancellationToken.None);
+
+                    logger.LogWarning(
+                        "Disabled Telegram channel for user {UserId} after permanent delivery error",
+                        userGroup.Key);
+                    skippedNoChannel++;
+                }
+                else
+                {
+                    failedUsers++;
+                }
+
                 db.ChangeTracker.Clear();
-                failedUsers++;
                 continue;
             }
 
@@ -191,15 +263,22 @@ public sealed class ReminderRunner(
                 overdue.Count,
                 dueToday.Count,
                 userGroup.Key,
-                notificationSender.ChannelName);
+                channelName);
+
+            // Margen de cortesía respecto del límite global de Telegram (~30 msg/s).
+            if (isTelegramMode)
+            {
+                await Task.Delay(50, CancellationToken.None);
+            }
         }
 
         return new ReminderRunResponse(
-            notificationSender.ChannelName,
+            channelName,
             Configured: true,
             UsersNotified: usersNotified,
             ItemsNotified: itemsNotified,
             SkippedAlreadySent: skippedAlreadySent,
+            SkippedNoChannel: skippedNoChannel,
             FailedUsers: failedUsers);
     }
 

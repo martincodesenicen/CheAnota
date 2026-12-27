@@ -164,6 +164,82 @@ public sealed class ReminderTests
         var netResult = await netSender.SendAsync(BuildSampleNotification(), CancellationToken.None);
         Assert.False(netResult.Succeeded);
     }
+	
+	[Theory]
+    [InlineData(HttpStatusCode.OK, TelegramSendStatus.Ok, true)]
+    [InlineData(HttpStatusCode.Forbidden, TelegramSendStatus.Blocked, false)]
+    [InlineData(HttpStatusCode.TooManyRequests, TelegramSendStatus.RateLimited, false)]
+    [InlineData(HttpStatusCode.BadRequest, TelegramSendStatus.PermanentError, false)]
+    [InlineData(HttpStatusCode.InternalServerError, TelegramSendStatus.TransientError, false)]
+    public async Task TelegramBotSender_MapsHttpStatusesAccurately(
+        HttpStatusCode statusCode,
+        TelegramSendStatus expectedStatus,
+        bool expectedSuccess)
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(statusCode)));
+
+        using var httpClient = new HttpClient(handler);
+        var sender = new TelegramBotSender(
+            httpClient,
+            Options.Create(new NotificationOptions
+            {
+                Provider = "Telegram",
+                TelegramBotToken = "123456:fake-token",
+                TelegramBotUsername = "@CheAnotaBot",
+                TelegramWebhookSecret = "webhook-secret-123"
+            }),
+            NullLogger<TelegramBotSender>.Instance);
+
+        var result = await sender.SendMessageAsync("987654321", "Prueba", CancellationToken.None);
+
+        Assert.Equal("CheAnotaBot", sender.BotUsername);
+        Assert.True(sender.IsLinkingConfigured);
+        Assert.Equal(expectedStatus, result.Status);
+        Assert.Equal(expectedSuccess, result.IsSuccess);
+    }
+
+    [Fact]
+    public async Task TelegramBotSender_ReturnsNotConfiguredWhenTokenMissing()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+
+        using var httpClient = new HttpClient(handler);
+        var sender = new TelegramBotSender(
+            httpClient,
+            Options.Create(new NotificationOptions { Provider = "Telegram" }),
+            NullLogger<TelegramBotSender>.Instance);
+
+        var result = await sender.SendMessageAsync("987654321", "Prueba", CancellationToken.None);
+
+        Assert.False(sender.CanSend);
+        Assert.False(sender.IsLinkingConfigured);
+        Assert.Equal(TelegramSendStatus.NotConfigured, result.Status);
+    }
+
+    [Fact]
+    public async Task TelegramBotSender_ReturnsTransientErrorWithoutLeakingTokenOnNetworkFailure()
+    {
+        const string fakeToken = "123456:super-secret-bot-token";
+        var handler = new StubHttpMessageHandler((_, _) =>
+            throw new HttpRequestException($"Failure calling https://api.telegram.org/bot{fakeToken}/sendMessage"));
+
+        using var httpClient = new HttpClient(handler);
+        var sender = new TelegramBotSender(
+            httpClient,
+            Options.Create(new NotificationOptions
+            {
+                Provider = "Telegram",
+                TelegramBotToken = fakeToken
+            }),
+            NullLogger<TelegramBotSender>.Instance);
+
+        var result = await sender.SendMessageAsync("987654321", "Prueba", CancellationToken.None);
+
+        Assert.Equal(TelegramSendStatus.TransientError, result.Status);
+        Assert.DoesNotContain(fakeToken, result.ErrorDetail ?? string.Empty);
+    }
 
     private static ReminderNotification BuildSampleNotification() =>
         new(

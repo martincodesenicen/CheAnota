@@ -193,6 +193,39 @@ namespace CheAnota.Api.Data.Migrations
                     b.ToTable("Tags", (string)null);
                 });
 
+            modelBuilder.Entity("CheAnota.Api.Domain.Entities.TelegramLinkToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "ExpiresAtUtc");
+
+                    b.ToTable("TelegramLinkTokens", (string)null);
+                });
+
             modelBuilder.Entity("CheAnota.Api.Domain.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -228,6 +261,52 @@ namespace CheAnota.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Users", (string)null);
+                });
+
+            modelBuilder.Entity("CheAnota.Api.Domain.Entities.UserNotificationChannel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ExternalChatId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ExternalUsername")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastTestSentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LinkedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Channel", "ExternalChatId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "Channel")
+                        .IsUnique();
+
+                    b.ToTable("UserNotificationChannels", (string)null);
                 });
 
             modelBuilder.Entity("InboxItemTag", b =>
@@ -297,6 +376,28 @@ namespace CheAnota.Api.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("CheAnota.Api.Domain.Entities.TelegramLinkToken", b =>
+                {
+                    b.HasOne("CheAnota.Api.Domain.Entities.User", "User")
+                        .WithMany("TelegramLinkTokens")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CheAnota.Api.Domain.Entities.UserNotificationChannel", b =>
+                {
+                    b.HasOne("CheAnota.Api.Domain.Entities.User", "User")
+                        .WithMany("NotificationChannels")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("InboxItemTag", b =>
                 {
                     b.HasOne("CheAnota.Api.Domain.Entities.InboxItem", null)
@@ -321,11 +422,15 @@ namespace CheAnota.Api.Data.Migrations
                 {
                     b.Navigation("InboxItems");
 
+                    b.Navigation("NotificationChannels");
+
                     b.Navigation("ReminderLogs");
 
                     b.Navigation("Rules");
 
                     b.Navigation("Tags");
+
+                    b.Navigation("TelegramLinkTokens");
                 });
 #pragma warning restore 612, 618
         }

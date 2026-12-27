@@ -15,4 +15,6 @@ public sealed class User
     public ICollection<Tag> Tags { get; set; } = [];
     public ICollection<Rule> Rules { get; set; } = [];
     public ICollection<ReminderLog> ReminderLogs { get; set; } = [];
+	public ICollection<UserNotificationChannel> NotificationChannels { get; set; } = [];
+    public ICollection<TelegramLinkToken> TelegramLinkTokens { get; set; } = [];
 }
