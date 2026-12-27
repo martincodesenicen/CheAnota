@@ -115,3 +115,44 @@ public sealed class ReminderLogConfiguration : IEntityTypeConfiguration<Reminder
         builder.HasIndex(x => new { x.InboxItemId, x.ReminderDate }).IsUnique();
     }
 }
+
+public sealed class UserNotificationChannelConfiguration : IEntityTypeConfiguration<UserNotificationChannel>
+{
+    public void Configure(EntityTypeBuilder<UserNotificationChannel> builder)
+    {
+        builder.ToTable("UserNotificationChannels");
+        builder.HasKey(x => x.Id);
+
+        builder.Property(x => x.Channel).HasMaxLength(50).IsRequired();
+        builder.Property(x => x.ExternalChatId).HasMaxLength(64).IsRequired();
+        builder.Property(x => x.ExternalUsername).HasMaxLength(64);
+
+        builder.HasOne(x => x.User)
+            .WithMany(u => u.NotificationChannels)
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Un canal de cada tipo por usuario y un usuario activo por chat externo.
+        builder.HasIndex(x => new { x.UserId, x.Channel }).IsUnique();
+        builder.HasIndex(x => new { x.Channel, x.ExternalChatId }).IsUnique();
+    }
+}
+
+public sealed class TelegramLinkTokenConfiguration : IEntityTypeConfiguration<TelegramLinkToken>
+{
+    public void Configure(EntityTypeBuilder<TelegramLinkToken> builder)
+    {
+        builder.ToTable("TelegramLinkTokens");
+        builder.HasKey(x => x.Id);
+
+        builder.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+
+        builder.HasOne(x => x.User)
+            .WithMany(u => u.TelegramLinkTokens)
+            .HasForeignKey(x => x.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(x => x.TokenHash).IsUnique();
+        builder.HasIndex(x => new { x.UserId, x.ExpiresAtUtc });
+    }
+}
