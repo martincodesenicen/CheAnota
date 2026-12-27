@@ -122,3 +122,25 @@ export interface RuleItem {
   assignListName: string | null;
   createdAtUtc: string;
 }
+
+export interface TelegramStatusResponse {
+  botConfigured: boolean;
+  botUsername: string | null;
+  linked: boolean;
+  isEnabled: boolean;
+  externalUsername: string | null;
+  linkedAtUtc: string | null;
+  lastTestSentAtUtc: string | null;
+  hasPendingLink: boolean;
+  pendingLinkExpiresAtUtc: string | null;
+}
+
+export interface TelegramLinkResponse {
+  deepLink: string;
+  expiresAtUtc: string;
+}
+
+export interface TelegramTestResponse {
+  sentAtUtc: string;
+  message: string;
+}
